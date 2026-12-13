@@ -1,10 +1,15 @@
-const request = require("request");
-const requestPromise = require("request-promise-native");
-const queryString = require("query-string");
+const requestPromise = require("./utils/request");
 const fsPromise = require("fs").promises;
 const { timeout } = require("./utils");
 const { write } = require("fs");
 
+
+// Builds a "saved tracks" URL, leaving out a market that isn't known (like query-string did)
+function tracksUrl(offset, market) {
+  const params = new URLSearchParams({ limit: 50, offset });
+  if (market !== undefined && market !== null) params.set("market", market);
+  return "https://api.spotify.com/v1/me/tracks?" + params;
+}
 
 module.exports = {
   async profile (access_token) {
@@ -15,11 +20,7 @@ module.exports = {
   },
   async library(access_token, country, next) {
 
-    let url = "https://api.spotify.com/v1/me/tracks?" + queryString.stringify({
-      "limit": 50,
-      "offset": next,
-      "market": country
-    });
+    let url = tracksUrl(next, country);
   
     // Try this first request, if it fails, use retry after header to retry up to 5 times, then send error to client
     let response;
@@ -50,11 +51,7 @@ module.exports = {
     // Make 50 requests each request asking for 50 songs, for a total of 2500 songs, if they exist
     let requestsArray = [];
     for (let offset = next+50; requestsArray.length < 50; offset += 50) {
-      url = "https://api.spotify.com/v1/me/tracks?" + queryString.stringify({
-        "limit": 50,
-        "offset": offset,
-        "market": country
-      });
+      url = tracksUrl(offset, country);
       // If the offset >= total, break the loop
       if (offset >= TOTAL) break;
 

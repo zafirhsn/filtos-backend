@@ -1,5 +1,4 @@
-const request = require("request");
-const requestPromise = require("request-promise-native");
+const requestPromise = require("../utils/request");
 const {profile, library, artists, trackFeatures } = require('../fetchtest');
 const { timeout } = require("../utils");
 const filter = require("../filter");
