@@ -32,14 +32,16 @@ module.exports = async (code) => {
     id: rawProfile.id    
   }
 
-  if (rawProfile.images.length) {
+  if (rawProfile.images && rawProfile.images.length) {
     data.profile.images = rawProfile.images[0].url;
   } else {
     data.profile.images = "https://picsum.photos/200";
   }
 
 
-  let country = rawProfile.country;
+  // Spotify is removing country from the profile. "from_token" asks Spotify to use the
+  // user's own market, which is what the country was for.
+  let country = rawProfile.country || "from_token";
 
   let rawLib = await library(access_token, country, 0);
   let next = rawLib[rawLib.length - 1].next

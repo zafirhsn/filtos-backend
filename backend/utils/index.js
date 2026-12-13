@@ -53,6 +53,19 @@ module.exports = {
     console.log(`There was a ${percent}% reduction in size      ${sizeObj1} ===> ${sizeObj2}`);
   
   },
+  // Runs fn on every item, at most limit at a time, and returns the results in order
+  async mapLimit(items, limit, fn) {
+    const results = new Array(items.length);
+    let next = 0;
+    async function worker() {
+      while (next < items.length) {
+        const i = next++;
+        results[i] = await fn(items[i], i);
+      }
+    }
+    await Promise.all(Array.from({length: Math.min(limit, items.length)}, worker));
+    return results;
+  },
   timeout(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
   }

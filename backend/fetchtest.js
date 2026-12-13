@@ -4,6 +4,9 @@ const { timeout } = require("./utils");
 const { write } = require("fs");
 const { time } = require("console");
 const { retry } = require('./retry');
+const { mapLimit } = require('./utils');
+
+const RECCOBEATS_FEATURES = "https://api.reccobeats.com/v1/audio-features?ids=";
 
 
 // Builds a "saved tracks" URL, leaving out a market that isn't known (like query-string did)
@@ -51,95 +54,107 @@ module.exports = {
     return data;
   },
 
-  // ! WARNING, this may cause problems
-  /* 
-    This function will get every unique artist from the supplied library object and batch 50 requests to Spotify, each request containing 50 or less artists. The number of artists within the library object is indeterminate at the point of calling the function. Meaning, given a library with 2500 songs (50 requests), the number of artists for those songs can exceed 2500 given that a song can have multiple artists. This means it is possible for this function to make more than 50 requests in one batch and thus increase the likelihood of a 429 status from Spotify (Rate limit exceeded). 
-  */
+  // Gets every artist in the library, for their genres. Spotify's "Get Several Artists"
+  // endpoint (50 artists a request) is being removed for apps like this one, so when it
+  // answers 403 or 404 this falls back to getting each artist on its own, 5 at a time.
+  // The result keeps the old shape, [{artists: [...]}, ...], with null for an artist
+  // Spotify doesn't have.
   async artists(access_token, library) {
     let artistSet = new Set();
     for (let req of library) {
       for (let item of req.items) {
         for (let artist of item.track.artists) {
-          artistSet.add(artist.id);
+          if (artist.id) artistSet.add(artist.id);
         }
       }
     }
-    let url = "https://api.spotify.com/v1/artists?ids=";
-    let reqArr = [];
-    let idArr = [];
+    let ids = [...artistSet];
     let data = [];
-    let count = 0;
-    for (let id of artistSet) {
-      if (idArr.length === 50) {
-        let str = idArr.join(",");
-        url += str;
-        reqArr.push(url);
-        idArr = [];
-        url = "https://api.spotify.com/v1/artists?ids=";
+    let severalArtists = true;
+    for (let i = 0; i < ids.length; i += 50) {
+      let batch = ids.slice(i, i + 50);
+      if (severalArtists) {
+        try {
+          data.push(JSON.parse(await retry(5, access_token, "https://api.spotify.com/v1/artists?ids=" + batch.join(","))));
+          continue;
+        } catch (e) {
+          if (e.statusCode !== 403 && e.statusCode !== 404) throw e;
+          console.log("Get Several Artists isn't available, getting artists one at a time");
+          severalArtists = false;
+        }
       }
-      idArr.push(id);
-    }
-    if (idArr.length) {
-      let str = idArr.join(",");
-      url += str;
-      reqArr.push(url);
-      idArr = [];
-      url = "https://api.spotify.com/v1/artists?ids=";
-    }
-    for (let req of reqArr) {
-      let res = await retry(5, access_token, req);
-      data.push(res);   
-    }
-  
-    for (let i = 0; i < data.length; i++) {
-      data[i] = JSON.parse(data[i]);
+      let artists = await mapLimit(batch, 5, async (id) => {
+        try {
+          return JSON.parse(await retry(5, access_token, `https://api.spotify.com/v1/artists/${id}`));
+        } catch (e) {
+          if (e.statusCode === 404) return null;
+          throw e;
+        }
+      });
+      data.push({artists});
     }
     return data;
   },
+
+  // Gets audio features (tempo, energy, danceability, valence, ...) for every track in
+  // the library. Spotify no longer gives these to apps like this one (403 since November
+  // 2024), so they come from ReccoBeats, which has the same values, needs no key and
+  // takes 40 IDs a request. ReccoBeats knows many tracks under a different Spotify ID
+  // (another release of the same recording), so tracks it misses by Spotify ID are
+  // looked up again by ISRC, the recording's industry ID. Tracks it still doesn't know
+  // are left out. If a request fails (after retries), the rest are skipped, so a
+  // ReccoBeats outage leaves songs without features instead of failing or stalling the
+  // login. The result keeps Spotify's shape, [{audio_features: [...]}, ...], with each
+  // feature's id set to the user's Spotify track ID.
   async trackFeatures(access_token, library) {
-    let trackSet = new Set();
+    let isrcById = new Map();
     for (let req of library) {
       for (let item of req.items) {
-        if (item.track.linked_from) trackSet.add(item.track.linked_from.id)
-        else trackSet.add(item.track.id);
+        let id = item.track.linked_from ? item.track.linked_from.id : item.track.id;
+        if (id) isrcById.set(id, item.track.external_ids && item.track.external_ids.isrc);
       }
-    }
-    let url = "https://api.spotify.com/v1/audio-features?ids=";
-    let reqArr = [];
-    let idArr = [];
-    let data = [];
-    let count = 0;
-    for (let id of trackSet) {
-      if (idArr.length === 100) {
-        let str = idArr.join(",");
-        url += str;
-        reqArr.push(url);
-        idArr = [];
-        url = "https://api.spotify.com/v1/audio-features?ids=";
-      }
-      idArr.push(id);
-    }
-    if (idArr.length) {
-      let str = idArr.join(",");
-      url += str;
-      reqArr.push(url);
-      idArr = [];
-      url = "https://api.spotify.com/v1/audio-features?ids=";
-    }
-    for (let req of reqArr) {
-      let res = await retry(5, access_token, req);
-      data.push(res);
     }
 
-    for (let i = 0; i< data.length; i++) {
-      data[i] = JSON.parse(data[i]);
+    let reccoBeatsFailed = false;
+    // Looks up keys (Spotify IDs or ISRCs) 40 at a time; returns ReccoBeats' results
+    let lookUp = async (keys) => {
+      let batches = [];
+      for (let i = 0; i < keys.length; i += 40) batches.push(keys.slice(i, i + 40));
+      let results = await mapLimit(batches, 4, async (batch) => {
+        if (reccoBeatsFailed) return [];
+        try {
+          return JSON.parse(await retry(3, null, RECCOBEATS_FEATURES + batch.join(","))).content;
+        } catch (e) {
+          console.log("ReccoBeats failed, skipping the rest of the audio features: ", e.message);
+          reccoBeatsFailed = true;
+          return [];
+        }
+      });
+      return results.flat();
+    };
+
+    let features = new Map();
+    for (let f of await lookUp([...isrcById.keys()])) {
+      let id = f.href.split("/").pop();
+      if (isrcById.has(id)) features.set(id, {...f, id});
     }
-  
-    return data;
-  
+
+    let idsByIsrc = new Map();
+    for (let [id, isrc] of isrcById) {
+      if (features.has(id) || !isrc) continue;
+      if (!idsByIsrc.has(isrc)) idsByIsrc.set(isrc, []);
+      idsByIsrc.get(isrc).push(id);
+    }
+    for (let f of await lookUp([...idsByIsrc.keys()])) {
+      for (let id of idsByIsrc.get(f.isrc) || []) {
+        if (!features.has(id)) features.set(id, {...f, id});
+      }
+    }
+
+    return [{audio_features: [...features.values()]}];
   },
 
-} 
+}
 
 async function main() {
   const access_token = process.env.SPOTIFY_ACCESS_TOKEN;
