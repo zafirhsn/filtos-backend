@@ -58,7 +58,8 @@ module.exports = (lib, artists, features) => {
             name: artist.name
           }
           obj.artists.push(artistObj);
-          genres.push(...artistTable[artist.id])
+          // An artist Spotify couldn't return has no genres
+          genres.push(...(artistTable[artist.id] || []))
         }
         obj.genres = genres;
 
