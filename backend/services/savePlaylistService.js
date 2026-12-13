@@ -1,5 +1,4 @@
-const request = require("request");
-const requestPromise = require("request-promise-native");
+const requestPromise = require("../utils/request");
 
 module.exports = async (access_token, id, name, description, tracks) => {
 

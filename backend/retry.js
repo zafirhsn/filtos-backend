@@ -1,5 +1,4 @@
-const request = require("request");
-const requestPromise = require("request-promise-native");
+const requestPromise = require("./utils/request");
 const {timeout} = require('./utils/index');
 
 module.exports = {

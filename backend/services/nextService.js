@@ -1,13 +1,13 @@
 const {library, artists, trackFeatures} = require("../fetchtest");
-const queryString = require("query-string");
 const {timeout} = require('../utils/index');
 const filter = require("../filter");
 require("dotenv").config();
 
 module.exports = async (access_token, next) => {
 
-  let offset = Number(queryString.parseUrl(next).query.offset);
-  let market = queryString.parseUrl(next).query.market;
+  const nextParams = new URL(next).searchParams;
+  let offset = Number(nextParams.get("offset"));
+  let market = nextParams.get("market") ?? undefined;
 
   let rawLib = await library(access_token, market, offset);
 

@@ -1,5 +1,4 @@
-const request = require("request");
-const requestPromise = require("request-promise-native");
+const requestPromise = require("./request");
 require("dotenv").config();
 
 module.exports = async (req, res, next) => {

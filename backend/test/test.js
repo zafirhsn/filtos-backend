@@ -1,5 +1,4 @@
 const { doesNotReject } = require('assert');
-const qs = require("query-string");
 const assert = require('chai').assert;
 const chaiPromise = require("chai-as-promised")
 const fsPromise = require("fs").promises;
@@ -343,8 +342,7 @@ describe("split-1.json", function() {
   it("should have next url with offset equal to 250", function()  {
     let params = split.next.indexOf("?");
     params = split.next.substring(params);
-    let next = qs.parse(params);
-    let offset = Number(next.offset);
+    let offset = Number(new URLSearchParams(params).get("offset"));
     assert.strictEqual(250, offset);
   })
 })
